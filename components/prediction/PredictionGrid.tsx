@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { Game, User, Prediction } from '@/types';
 import { PredictionCell } from './PredictionCell';
+import { useLiveScores } from './useLiveScores';
 import { formatGameTime, isGameLocked } from '@/lib/utils/date';
 
 interface PredictionGridProps {
@@ -32,6 +33,7 @@ export function PredictionGrid({ games, users, predictions, onSave, isAdmin, onR
   // State for current selections
   const [selections, setSelections] = useState<Map<string, string | null>>(new Map());
   const [isSaving, setIsSaving] = useState(false);
+  const liveScores = useLiveScores(games);
 
   // State for expanded "why did they win" recaps, keyed by game id
   const [recaps, setRecaps] = useState<Map<number, { loading: boolean; text: string | null; source?: string }>>(new Map());
@@ -203,7 +205,27 @@ export function PredictionGrid({ games, users, predictions, onSave, isAdmin, onR
                       {usedCorrection && (
                         <div className="text-xs text-yellow-600 font-semibold">✏️ Correction applied</div>
                       )}
-                      {game.gameStatus !== 'scheduled' && (
+                      {(() => {
+                        // Live score from ESPN (via the browser) until our own sync has the final.
+                        const live = game.gameStatus !== 'final' ? liveScores.get(game.espnEventId) : undefined;
+                        if (!live || live.state === 'pre') return null;
+                        return (
+                          <div className="text-xs font-semibold mt-1">
+                            {live.state === 'in' && (
+                              <span className="mr-1 inline-flex items-center gap-1 text-red-600">
+                                <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-red-600" />
+                                LIVE
+                              </span>
+                            )}
+                            {game.awayTeam.abbreviation} {live.awayScore} - {live.homeScore}{' '}
+                            {game.homeTeam.abbreviation}
+                            <span className="ml-1 font-normal text-gray-600">
+                              {live.state === 'post' ? '(F) · points update soon' : live.detail}
+                            </span>
+                          </div>
+                        );
+                      })()}
+                      {game.gameStatus === 'final' && (
                         <div className="text-xs font-semibold mt-1">
                           {game.awayTeam.abbreviation} {game.awayScore} - {game.homeScore}{' '}
                           {game.homeTeam.abbreviation}

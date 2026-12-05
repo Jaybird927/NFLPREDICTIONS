@@ -1,12 +1,17 @@
 import db from '../db';
 import { ESPNScoreboardResponse } from '@/types';
+import { bdlKey, fetchBdlScores } from '../balldontlie/client';
 
 // nflverse publishes the full NFL schedule with final scores as a public CSV,
 // keyed by ESPN's own event ids. ESPN started returning 403 to our server, so
 // schedule and score syncs read this instead. Scores land a few hours after a
-// game ends (no live in-game updates).
+// game ends, so live and just-finished scores are laid over it from
+// BallDontLie when BALLDONTLIE_API_KEY is set.
 const GAMES_CSV_URL = 'https://github.com/nflverse/nfldata/raw/master/data/games.csv';
 const CACHE_MS = 2 * 60 * 1000;
+// Even a "no cache" sync reuses data this fresh, so one sync (which loads the
+// schedule several times) costs one request against BallDontLie's 5/min limit.
+const MIN_REFRESH_MS = 20 * 1000;
 
 // ESPN team ids, used if a team isn't already in our games table.
 const ESPN_TEAMS: Record<string, { id: string; name: string }> = {
@@ -38,6 +43,7 @@ interface Row {
   home: string;
   awayScore: number | null;
   homeScore: number | null;
+  state: 'pre' | 'in' | 'post';
 }
 
 let cache: { at: number; rows: Row[] } | null = null;
@@ -71,7 +77,7 @@ function easternToDate(day: string, time: string): Date {
 }
 
 async function loadRows(noCache: boolean): Promise<Row[]> {
-  if (!noCache && cache && Date.now() - cache.at < CACHE_MS) return cache.rows;
+  if (cache && Date.now() - cache.at < (noCache ? MIN_REFRESH_MS : CACHE_MS)) return cache.rows;
 
   const response = await fetch(GAMES_CSV_URL, { cache: 'no-store', signal: AbortSignal.timeout(20000) });
   if (!response.ok) throw new Error(`nflverse schedule error: ${response.status} ${response.statusText}`);
@@ -91,6 +97,8 @@ async function loadRows(noCache: boolean): Promise<Row[]> {
     const type = get(c.type);
     const away = get(c.away);
     const home = get(c.home);
+    const awayScore = get(c.awayScore) === '' ? null : Number(get(c.awayScore));
+    const homeScore = get(c.homeScore) === '' ? null : Number(get(c.homeScore));
     rows.push({
       season: latestSeason,
       seasonType: type === 'REG' ? 2 : 3,
@@ -99,13 +107,40 @@ async function loadRows(noCache: boolean): Promise<Row[]> {
       kickoff: easternToDate(get(c.day), get(c.time)),
       away: TO_ESPN_ABBR[away] ?? away,
       home: TO_ESPN_ABBR[home] ?? home,
-      awayScore: get(c.awayScore) === '' ? null : Number(get(c.awayScore)),
-      homeScore: get(c.homeScore) === '' ? null : Number(get(c.homeScore)),
+      awayScore,
+      homeScore,
+      state: awayScore !== null && homeScore !== null ? 'post' : 'pre',
     });
   }
   rows.sort((a, b) => a.kickoff.getTime() - b.kickoff.getTime());
+  await overlayLiveScores(rows);
   cache = { at: Date.now(), rows };
   return rows;
+}
+
+// Lay BallDontLie's live and final scores over games from the last few days
+// that nflverse hasn't marked final yet. If BallDontLie is down or rate
+// limited, the nflverse data is used as is.
+async function overlayLiveScores(rows: Row[]): Promise<void> {
+  const now = Date.now();
+  const recent = rows.filter(
+    (r) => r.state !== 'post' && r.kickoff.getTime() <= now && r.kickoff.getTime() >= now - 4 * 24 * 60 * 60 * 1000
+  );
+  if (recent.length === 0) return;
+
+  try {
+    const weeks = [...new Map(recent.map((r) => [`${r.seasonType}-${r.week}`, r])).values()];
+    const scores = await fetchBdlScores(recent[0]!.season, weeks);
+    for (const r of recent) {
+      const live = scores.get(bdlKey(r.seasonType, r.week, r.away, r.home));
+      if (!live) continue;
+      r.state = live.state;
+      r.awayScore = live.awayScore;
+      r.homeScore = live.homeScore;
+    }
+  } catch (error) {
+    console.error('Live score overlay failed, using nflverse only:', error);
+  }
 }
 
 // Reuse the team id/name/logo already stored from earlier syncs so nothing
@@ -127,8 +162,8 @@ function teamInfo(abbr: string): { id: string; name: string; abbreviation: strin
 }
 
 function toEvent(r: Row) {
-  const final = r.awayScore !== null && r.homeScore !== null;
-  const started = r.kickoff.getTime() <= Date.now();
+  const final = r.state === 'post';
+  const started = r.state === 'in' || r.kickoff.getTime() <= Date.now();
   const competitor = (side: 'home' | 'away') => {
     const score = side === 'home' ? r.homeScore : r.awayScore;
     const other = side === 'home' ? r.awayScore : r.homeScore;
@@ -136,7 +171,7 @@ function toEvent(r: Row) {
       homeAway: side,
       team: teamInfo(side === 'home' ? r.home : r.away),
       score: score === null ? '0' : String(score),
-      winner: final ? (score as number) > (other as number) : false,
+      winner: final ? (score ?? 0) > (other ?? 0) : false,
     };
   };
   return {
@@ -149,7 +184,7 @@ function toEvent(r: Row) {
 
 // The week whose games are still to be played (or the last week once the season is over).
 function currentRow(rows: Row[]): Row | undefined {
-  return rows.find((r) => r.awayScore === null || r.homeScore === null) ?? rows[rows.length - 1];
+  return rows.find((r) => r.state !== 'post') ?? rows[rows.length - 1];
 }
 
 function sameWeek(a: { seasonType: number; week: number }, b: { seasonType: number; week: number }) {

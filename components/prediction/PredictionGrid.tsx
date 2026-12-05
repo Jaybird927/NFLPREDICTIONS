@@ -207,7 +207,12 @@ export function PredictionGrid({ games, users, predictions, onSave, isAdmin, onR
                       )}
                       {(() => {
                         // Live score from ESPN (via the browser) until our own sync has the final.
-                        const live = game.gameStatus !== 'final' ? liveScores.get(game.espnEventId) : undefined;
+                        const live = game.gameStatus === 'final'
+                          ? undefined
+                          : liveScores.get(game.espnEventId) ??
+                            (game.gameStatus === 'in_progress'
+                              ? { state: 'in' as const, awayScore: game.awayScore, homeScore: game.homeScore, detail: '' }
+                              : undefined);
                         if (!live || live.state === 'pre') return null;
                         return (
                           <div className="text-xs font-semibold mt-1">

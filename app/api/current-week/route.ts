@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
-import { espnClient } from '@/lib/espn/client';
+import { nflverseClient } from '@/lib/nflverse/client';
 
 export async function GET() {
   try {
-    const currentWeek = await espnClient.getCurrentWeek();
+    const currentWeek = await nflverseClient.getCurrentWeek();
     return NextResponse.json(currentWeek);
   } catch (error) {
     console.error('Failed to get current week:', error);

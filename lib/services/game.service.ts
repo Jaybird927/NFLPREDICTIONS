@@ -1,4 +1,4 @@
-import { espnClient } from '../espn/client';
+import { nflverseClient } from '../nflverse/client';
 import { transformESPNEventToGame } from '../espn/transformers';
 import { upsertGame, getGameById, getGameByEspnId } from '../repositories/games';
 import { updatePredictionsForGame } from './scoring.service';
@@ -27,7 +27,7 @@ export async function syncGamesFromESPN(
   try {
     console.log(`Syncing games for season type ${seasonType}, week ${week}...`);
 
-    const scoreboard = await espnClient.getScoreboard(seasonType, week, noCache);
+    const scoreboard = await nflverseClient.getScoreboard(seasonType, week, noCache);
 
     if (!scoreboard.events || scoreboard.events.length === 0) {
       console.log('No games found for this week');
@@ -88,7 +88,7 @@ export async function syncGamesFromESPN(
 }
 
 export async function syncCurrentWeek(noCache: boolean = false): Promise<SyncResult> {
-  const weeksToSync = await espnClient.getSyncWeeks(noCache);
+  const weeksToSync = await nflverseClient.getSyncWeeks(noCache);
 
   const combined: SyncResult = {
     gamesProcessed: 0,

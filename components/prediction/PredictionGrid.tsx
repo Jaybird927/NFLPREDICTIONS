@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { Game, User, Prediction } from '@/types';
 import { PredictionCell } from './PredictionCell';
 import { useLiveScores } from './useLiveScores';
+import { ESPN_SUMMARY_URL, recapFromSummary } from '@/lib/espn/recap';
 import { formatGameTime, isGameLocked } from '@/lib/utils/date';
 
 interface PredictionGridProps {
@@ -38,7 +39,7 @@ export function PredictionGrid({ games, users, predictions, onSave, isAdmin, onR
   // State for expanded "why did they win" recaps, keyed by game id
   const [recaps, setRecaps] = useState<Map<number, { loading: boolean; text: string | null; source?: string }>>(new Map());
 
-  const toggleRecap = async (gameId: number) => {
+  const toggleRecap = async (gameId: number, espnEventId: string) => {
     const existing = recaps.get(gameId);
     if (existing) {
       // Already open or loading - collapse it
@@ -53,13 +54,14 @@ export function PredictionGrid({ games, users, predictions, onSave, isAdmin, onR
     setRecaps((prev) => new Map(prev).set(gameId, { loading: true, text: null }));
 
     try {
-      const res = await fetch(`/api/games/${gameId}/recap`);
-      const data = await res.json();
+      // Fetched from the browser: ESPN blocks our server but not browsers.
+      const res = await fetch(`${ESPN_SUMMARY_URL}?event=${encodeURIComponent(espnEventId)}`);
+      const recap = res.ok ? recapFromSummary(await res.json()) : null;
       setRecaps((prev) =>
         new Map(prev).set(gameId, {
           loading: false,
-          text: data.recap?.description || 'No recap available for this game yet.',
-          source: data.recap?.source,
+          text: recap?.description || 'No recap available for this game yet.',
+          source: recap?.source,
         })
       );
     } catch (error) {
@@ -245,7 +247,7 @@ export function PredictionGrid({ games, users, predictions, onSave, isAdmin, onR
                       {game.gameStatus === 'final' && (
                         <>
                           <button
-                            onClick={() => toggleRecap(game.id)}
+                            onClick={() => toggleRecap(game.id, game.espnEventId)}
                             className="mt-1 text-xs text-blue-600 hover:underline text-left w-fit"
                           >
                             {recaps.has(game.id) ? 'Hide why ▲' : 'Why? ▼'}

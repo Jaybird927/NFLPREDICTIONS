@@ -38,4 +38,20 @@ export async function register() {
       running = false;
     }
   }, TICK_MS);
+
+  // Pick reminders. GitHub's "hourly" scheduled workflow actually runs every
+  // 8-17 hours, so the 2-hour and 1-hour reminders were being missed. Checking
+  // every 5 minutes here is safe: each reminder is logged and only sent once.
+  const REMINDER_MS = 5 * 60 * 1000;
+  setInterval(async () => {
+    if (!process.env.CRON_SECRET) return;
+    try {
+      await fetch(`http://127.0.0.1:${process.env.PORT || 3000}/api/cron/send-notifications`, {
+        headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` },
+        signal: AbortSignal.timeout(60000),
+      });
+    } catch (error) {
+      console.error('Reminder check failed:', error);
+    }
+  }, REMINDER_MS);
 }

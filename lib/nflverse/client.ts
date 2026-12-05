@@ -76,7 +76,7 @@ async function loadRows(noCache: boolean): Promise<Row[]> {
   const response = await fetch(GAMES_CSV_URL, { cache: 'no-store', signal: AbortSignal.timeout(20000) });
   if (!response.ok) throw new Error(`nflverse schedule error: ${response.status} ${response.statusText}`);
 
-  const [header, ...lines] = parseCsv(await response.text());
+  const [header = [], ...lines] = parseCsv(await response.text());
   const col = (name: string) => header.indexOf(name);
   const c = {
     season: col('season'), type: col('game_type'), week: col('week'), day: col('gameday'), time: col('gametime'),
@@ -86,18 +86,21 @@ async function loadRows(noCache: boolean): Promise<Row[]> {
   const latestSeason = Math.max(...lines.map((l) => Number(l[c.season]) || 0));
   const rows: Row[] = [];
   for (const l of lines) {
-    if (Number(l[c.season]) !== latestSeason || !l[c.espn]) continue;
-    const type = l[c.type];
+    const get = (i: number) => l[i] ?? '';
+    if (Number(get(c.season)) !== latestSeason || !get(c.espn)) continue;
+    const type = get(c.type);
+    const away = get(c.away);
+    const home = get(c.home);
     rows.push({
       season: latestSeason,
       seasonType: type === 'REG' ? 2 : 3,
-      week: type === 'REG' ? Number(l[c.week]) : PLAYOFF_WEEK[type] ?? Number(l[c.week]),
-      espnId: l[c.espn],
-      kickoff: easternToDate(l[c.day], l[c.time]),
-      away: TO_ESPN_ABBR[l[c.away]] ?? l[c.away],
-      home: TO_ESPN_ABBR[l[c.home]] ?? l[c.home],
-      awayScore: l[c.awayScore] === '' ? null : Number(l[c.awayScore]),
-      homeScore: l[c.homeScore] === '' ? null : Number(l[c.homeScore]),
+      week: type === 'REG' ? Number(get(c.week)) : PLAYOFF_WEEK[type] ?? Number(get(c.week)),
+      espnId: get(c.espn),
+      kickoff: easternToDate(get(c.day), get(c.time)),
+      away: TO_ESPN_ABBR[away] ?? away,
+      home: TO_ESPN_ABBR[home] ?? home,
+      awayScore: get(c.awayScore) === '' ? null : Number(get(c.awayScore)),
+      homeScore: get(c.homeScore) === '' ? null : Number(get(c.homeScore)),
     });
   }
   rows.sort((a, b) => a.kickoff.getTime() - b.kickoff.getTime());
